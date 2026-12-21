@@ -1,0 +1,72 @@
+name: CI - build, test and deploy to minikube
+
+on:
+  push:
+    branches: [main, "feature/**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # Runs on the self-hosted runner on this PC (WINDOWS-6MR5KES) and deploys
+  # to the minikube that is already running here.#
+  # runs-on matches runner LABELS, not the runner name.##
+  build-test-deploy:
+    runs-on: [self-hosted, Windows, X64]
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+
+      # Maven runs inside Docker, so no Java/Maven is needed on this PC.
+      # "mvn package" also runs the unit tests: a failing test fails this step.
+      - name: Build image and run unit tests
+        run: |
+          docker build -t hello-java:latest .
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Check minikube is running
+        run: |
+          minikube status
+          if ($LASTEXITCODE -ne 0) { Write-Error "minikube is not running. Run 'minikube start' on this PC."; exit 1 }
+
+      - name: Load image into minikube
+        run: |
+          minikube image load hello-java:latest --overwrite
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Deploy
+        run: |
+          kubectl apply -f k8s/app.yaml
+          kubectl rollout restart deployment/hello-java
+          kubectl rollout status deployment/hello-java --timeout=180s
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          kubectl get pods -l app=hello-java
+
+      # With the Docker driver on Windows the NodePort is not reachable
+      # directly, so test through a temporary port-forward.
+      - name: Smoke test
+        run: |
+          $pf = Start-Process kubectl -ArgumentList "port-forward","svc/hello-java","18080:80" -PassThru -WindowStyle Hidden
+          try {
+            $ok = $false
+            foreach ($i in 1..20) {
+              Start-Sleep -Seconds 1
+              # -fs (no -S): stay silent while the app is starting; anything on
+              # stderr would stop the step under GitHub's ErrorActionPreference=stop
+              $health = curl.exe -fs http://localhost:18080/health
+              if ($health -eq "OK") { $ok = $true; break }
+            }
+            if (-not $ok) { Write-Error "App did not answer on /health"; exit 1 }
+            Write-Host "health: $health"
+            curl.exe -fsS "http://localhost:18080/?name=GitHub"
+          } finally {
+            Stop-Process -Id $pf.Id -ErrorAction SilentlyContinue
+          }
+
+      - name: Debug info on failure
+        if: failure()
+        run: |
+          kubectl get all
+          kubectl describe pods -l app=hello-java
+          kubectl logs -l app=hello-java --tail=50
