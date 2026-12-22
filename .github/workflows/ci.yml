@@ -19,19 +19,19 @@ jobs:
         # these steps only (the PC's own security setting is not changed).
         # {0} is the step's script; the rest mirrors GitHub's normal
         # powershell behaviour (stop on errors, fail on a failing command).
-        shell: powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'stop'; . '{0}'; if ((Test-Path -LiteralPath variable:\LASTEXITCODE)) { exit $LASTEXITCODE }"
+        # Do NOT add any { } here except {0}: the runner fills in {0} with
+        # .NET string formatting and any other brace breaks the job.
+        shell: powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'stop'; . '{0}'; exit $LASTEXITCODE"
     steps:
       - uses: actions/checkout@v4
 
       # Maven runs inside Docker, so no Java/Maven is needed on this PC.
       # "mvn package" also runs the unit tests: a failing test fails this step.
       - name: Build image and run unit tests
-        shell: powershell
         run: |
-          docker build --progress=plain -t hello-java:latest .
-          if ($LASTEXITCODE -ne 0) {
-              throw "Docker build or unit tests failed"
-          }
+          docker build -t hello-java:latest .
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
       - name: Check minikube is running
         run: |
           minikube status
