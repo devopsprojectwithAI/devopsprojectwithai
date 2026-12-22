@@ -8,13 +8,18 @@ on:
 
 jobs:
   # Runs on the self-hosted runner on this PC (WINDOWS-6MR5KES) and deploys
-  # to the minikube that is already running here.#
-  # runs-on matches runner LABELS, not the runner name.##
+  # to the minikube that is already running here.
+  # runs-on matches runner LABELS, not the runner name.
   build-test-deploy:
     runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 30
     defaults:
       run:
-        shell: powershell
+        # This PC's execution policy blocks .ps1 scripts, so bypass it for
+        # these steps only (the PC's own security setting is not changed).
+        # {0} is the step's script; the rest mirrors GitHub's normal
+        # powershell behaviour (stop on errors, fail on a failing command).
+        shell: powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'stop'; . '{0}'; if ((Test-Path -LiteralPath variable:\LASTEXITCODE)) { exit $LASTEXITCODE }"
     steps:
       - uses: actions/checkout@v4
 
@@ -38,6 +43,7 @@ jobs:
       - name: Deploy
         run: |
           kubectl apply -f k8s/app.yaml
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           kubectl rollout restart deployment/hello-java
           kubectl rollout status deployment/hello-java --timeout=180s
           if ($LASTEXITCODE -ne 0) { exit 1 }
@@ -53,7 +59,7 @@ jobs:
             foreach ($i in 1..20) {
               Start-Sleep -Seconds 1
               # -fs (no -S): stay silent while the app is starting; anything on
-              # stderr would stop the step under GitHub's ErrorActionPreference=stop
+              # stderr would stop the step because of ErrorActionPreference=stop
               $health = curl.exe -fs http://localhost:18080/health
               if ($health -eq "OK") { $ok = $true; break }
             }
