@@ -26,10 +26,12 @@ jobs:
       # Maven runs inside Docker, so no Java/Maven is needed on this PC.
       # "mvn package" also runs the unit tests: a failing test fails this step.
       - name: Build image and run unit tests
+        shell: powershell
         run: |
-          docker build -t hello-java:latest .
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-
+          docker build --progress=plain -t hello-java:latest .
+          if ($LASTEXITCODE -ne 0) {
+              throw "Docker build or unit tests failed"
+          }
       - name: Check minikube is running
         run: |
           minikube status
